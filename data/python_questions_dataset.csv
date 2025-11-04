@@ -1,0 +1,15 @@
+question,expected_answer,subject,difficulty,keywords
+"What is the data type of: x = 5?","int,integer",python,1,"data type,type,int,integer"
+"What is the data type of: name = 'Alice'?","str,string",python,1,"data type,type,str,string"
+"What is the output of: print(5 + 3)?","8",python,1,"print,output,addition"
+"What is the output of: print('Hello' + 'World')?","HelloWorld",python,1,"print,output,string concatenation"
+"What is the output of: print(2 * 4)?","8",python,1,"print,output,multiplication"
+"What is the output of: print(10 / 2)?","5,5.0",python,1,"print,output,division"
+"What is the output of: print(3 ** 2)?","9",python,1,"print,output,exponent"
+"What is the output of: if 5 > 3: print('Yes') else: print('No')?","Yes",python,2,"print,output,if else,conditional"
+"What is the output of: for i in range(3): print(i)?","0 1 2,0\n1\n2",python,2,"print,output,for loop,range"
+"What is the output of: x = 'hello'; print(x.upper())?","HELLO",python,2,"print,output,string method,upper"
+"What is the output of: numbers = [1, 2, 3]; print(len(numbers))?","3",python,2,"print,output,list,len"
+"What is the output of: scores = [85, 92, 78]; print(max(scores))?","92",python,2,"print,output,max,list"
+"What is the output of: total_cost = 19.99; print(round(total_cost, 2))?","20,20.0",python,2,"print,output,round"
+
