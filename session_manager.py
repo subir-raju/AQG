@@ -18,21 +18,27 @@ class SessionManager:
         """Initialize the session manager with empty storage."""
         self.sessions: Dict[str, Dict] = {}
     
-    def create_session(self, subject: str = "algebra") -> str:
+    def create_session(self, sections: List[str] = None, subject: str = None) -> str:
         """
-        Create a new session for the specified subject.
+        Create a new session for the specified sections or subject.
         
         Args:
-            subject: Subject type ('algebra' or 'python')
+            sections: List of section names (new format)
+            subject: Subject type (legacy: 'algebra' or 'python')
             
         Returns:
             str: Unique session ID
         """
         session_id = str(uuid.uuid4())
         
+        # Support both new sections format and legacy subject format
+        if sections is None and subject is None:
+            sections = ["Quantitative"]  # Default
+        
         self.sessions[session_id] = {
             'session_id': session_id,
-            'subject': subject,
+            'sections': sections if sections else [],
+            'subject': subject,  # Keep for backward compatibility
             'difficulty': 1,
             'turn': 1,
             'history': [],
@@ -75,7 +81,8 @@ class SessionManager:
     
     def add_to_history(self, session_id: str, question: str, answer: str, 
                       correctness: bool, difficulty: int, feedback: str, 
-                      similarity_score: int = None) -> bool:
+                      similarity_score: float = None, question_id: str = None,
+                      correct_answer: str = None) -> bool:
         """
         Add an interaction to session history.
         
@@ -86,7 +93,9 @@ class SessionManager:
             correctness: Whether answer was correct
             difficulty: Difficulty level of the question
             feedback: Feedback provided
-            similarity_score: Semantic similarity score (1-5), optional
+            similarity_score: Semantic similarity score (0.0-1.0 or 1-5), optional
+            question_id: Unique question identifier, optional
+            correct_answer: The correct answer for this question, optional
             
         Returns:
             bool: True if successful, False if session not found
@@ -105,6 +114,12 @@ class SessionManager:
         
         if similarity_score is not None:
             history_item['similarity_score'] = similarity_score
+        
+        if question_id is not None:
+            history_item['question_id'] = question_id
+        
+        if correct_answer is not None:
+            history_item['correct_answer'] = correct_answer
         
         self.sessions[session_id]['history'].append(history_item)
         self.sessions[session_id]['last_updated'] = datetime.now().isoformat()
@@ -150,7 +165,8 @@ class SessionManager:
         
         summary = {
             'session_id': session_id,
-            'subject': session['subject'],
+            'sections': session.get('sections', []),
+            'subject': session.get('subject'),  # Legacy field
             'total_turns': session['turn'],
             'difficulty_path': [item['difficulty'] for item in session['history']],
             'questions': [item['question'] for item in session['history']],

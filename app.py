@@ -7,9 +7,9 @@ from flask import Flask, render_template, request, jsonify
 from dotenv import load_dotenv
 from session_manager import session_manager
 from llm_client import evaluate_answer
-from questions import get_question as get_algebra_question
-from python_questions import get_question as get_python_question
-from utils import clamp_difficulty, is_skip_response
+from utils import (clamp_difficulty, is_skip_response, get_question_from_dataset,
+                  evaluate_answer_cosine, score_to_correctness, 
+                  score_to_difficulty_adjustment_conservative)
 
 load_dotenv()
 
@@ -31,38 +31,57 @@ def start_session():
     
     Request body:
         {
-            "subject": "algebra" | "python"
+            "sections": ["Quantitative", "Verbal", "Logical Reasoning", "GK", "Data Interpretation"]
         }
     
     Returns:
         {
             "session_id": str,
             "question": str,
+            "options": {A, B, C, D},
             "difficulty": int,
-            "turn": int
+            "turn": int,
+            "section": str
         }
     """
     data = request.get_json()
-    subject = data.get('subject', 'algebra').lower()
+    sections = data.get('sections', ["Quantitative"])
     
-    if subject not in ['algebra', 'python']:
-        return jsonify({'error': 'Invalid subject. Must be "algebra" or "python"'}), 400
+    # Validate sections
+    valid_sections = ["Quantitative", "Verbal", "Logical Reasoning", "GK", "Data Interpretation"]
+    if not isinstance(sections, list) or not sections:
+        return jsonify({'error': 'sections must be a non-empty list'}), 400
+    
+    for section in sections:
+        if section not in valid_sections:
+            return jsonify({'error': f'Invalid section: {section}. Must be one of {valid_sections}'}), 400
     
     # Create new session
-    session_id = session_manager.create_session(subject)
+    session_id = session_manager.create_session(sections=sections)
     
     # Get first question
-    if subject == 'algebra':
-        question = get_algebra_question(difficulty=1, history=[], use_variation=False)
-    else:
-        question = get_python_question(difficulty=1, history=[], use_variation=False, use_llm_generation=False)
+    question_data = get_question_from_dataset(sections=sections, difficulty=1, history=[])
+    
+    if not question_data:
+        return jsonify({'error': 'No questions available for selected sections'}), 500
     
     return jsonify({
         'session_id': session_id,
-        'question': question,
+        'question': question_data['question'],
+        'options': {
+            'A': question_data['option_a'],
+            'B': question_data['option_b'],
+            'C': question_data['option_c'],
+            'D': question_data['option_d']
+        },
+        'correct_answer': question_data['correct_answer_value'],
+        'correct_answer_letter': question_data['correct_answer_letter'],
+        'question_id': question_data['question_id'],
+        'explanation': question_data['explanation'],
         'difficulty': 1,
         'turn': 1,
-        'subject': subject
+        'section': question_data['section'],
+        'type': question_data['type']
     })
 
 
@@ -74,15 +93,24 @@ def process_answer():
     Request body:
         {
             "session_id": str,
-            "answer": str
+            "answer": str,  # Can be A/B/C/D or free-form text
+            "question_data": {  # Current question data
+                "question": str,
+                "correct_answer": str,
+                "options": {A, B, C, D},
+                "question_id": str,
+                "explanation": str
+            }
         }
     
     Returns:
         {
             "correctness": bool,
+            "similarity_score": float,
             "next_difficulty": int,
             "feedback": str,
             "next_question": str,
+            "next_options": {A, B, C, D},
             "turn": int,
             "session_ended": bool
         }
@@ -90,6 +118,7 @@ def process_answer():
     data = request.get_json()
     session_id = data.get('session_id')
     answer = data.get('answer', '').strip()
+    question_data = data.get('question_data', {})
     
     if not session_id:
         return jsonify({'error': 'session_id is required'}), 400
@@ -109,149 +138,66 @@ def process_answer():
             'summary': summary
         })
     
-    subject = session['subject']
+    sections = session.get('sections', ["Quantitative"])
     current_difficulty = session['difficulty']
     history = session['history']
     
-    # Get the last question (should be in history or we'll use current state)
-    last_question = None
-    if history:
-        last_question = history[-1].get('question')
+    # Get question information from the provided question_data
+    current_question = question_data.get('question', '')
+    correct_answer = question_data.get('correct_answer', '')
+    correct_answer_letter = question_data.get('correct_answer_letter', '')
+    options = question_data.get('options', {})
+    question_id = question_data.get('question_id', '')
+    explanation = question_data.get('explanation', '')
     
-    # If no last question, this shouldn't happen, but handle it
-    if not last_question:
-        if subject == 'algebra':
-            last_question = get_algebra_question(current_difficulty, history)
-        else:
-            last_question = get_python_question(current_difficulty, history)
-    
-    # Try to get expected output from dataset first
-    expected_output = None
-    if subject == 'python':
-        from utils import load_question_dataset, find_expected_answer
-        dataset = load_question_dataset('data/python_questions_dataset.csv', 'python')
-        if dataset:
-            match = find_expected_answer(last_question, dataset, threshold=0.6)
-            if match and match.get('expected_answers'):
-                # Use first expected answer
-                expected_output = match['expected_answers'][0]
-    elif subject == 'algebra':
-        from utils import load_question_dataset, find_expected_answer
-        dataset = load_question_dataset('data/algebra_questions_dataset.csv', 'algebra')
-        if dataset:
-            match = find_expected_answer(last_question, dataset, threshold=0.6)
-            if match and match.get('expected_answers'):
-                expected_output = match['expected_answers'][0]
-    
-    # Evaluate answer using LLM judge
-    evaluation = evaluate_answer(
-        question=last_question,
-        answer=answer,
-        history=history,
-        current_difficulty=current_difficulty,
-        subject=subject,
-        expected_output=expected_output
-    )
-    
-    # Fallback evaluation if LLM fails
-    if not evaluation:
-        from utils import (is_skip_response, evaluate_algebra_answer_simple, 
-                          evaluate_semantic_similarity, score_to_correctness, 
-                          score_to_difficulty_adjustment_conservative)
+    # Handle skip responses
+    if is_skip_response(answer):
+        similarity_score = 0.0
+        correctness = False
+        next_difficulty = 1
+        feedback = f"No worries! The correct answer was: {correct_answer}. Let's try an easier question."
+    else:
+        # Evaluate answer using cosine similarity
+        similarity_score = evaluate_answer_cosine(
+            user_answer=answer,
+            correct_answer=correct_answer,
+            all_options=options,
+            correct_answer_letter=correct_answer_letter
+        )
         
-        if is_skip_response(answer):
-            similarity_score = 1
-            correctness = False
-            next_difficulty = 1
-            feedback = "I see you're not sure. Let's try an easier question."
-        elif subject == 'algebra':
-            # Try basic validation for algebra questions first
-            simple_result = evaluate_algebra_answer_simple(last_question, answer)
-            
-            if simple_result is not None:
-                # We could determine correctness from basic validation
-                correctness = simple_result
-                similarity_score = 5 if correctness else 2
-                next_difficulty = score_to_difficulty_adjustment_conservative(similarity_score, current_difficulty)
-                if correctness:
-                    feedback = "Great job! That's correct. Let's try something a bit more challenging."
-                else:
-                    feedback = "Not quite right. Let's try an easier question to build your confidence."
-            else:
-                # Use semantic similarity as fallback with dataset
-                similarity_score = evaluate_semantic_similarity(
-                    last_question, 
-                    answer,
-                    dataset_path='data/algebra_questions_dataset.csv',
-                    subject='algebra'
-                )
-                correctness = score_to_correctness(similarity_score)
-                next_difficulty = score_to_difficulty_adjustment_conservative(similarity_score, current_difficulty)
-                
-                if similarity_score >= 4:
-                    feedback = "That looks correct! Good work."
-                elif similarity_score == 3:
-                    feedback = "You're on the right track. Let's try a similar question to strengthen your understanding."
-                elif similarity_score == 2:
-                    feedback = "Your answer is close but not quite right. Review the question and try again."
-                else:
-                    feedback = "That doesn't match the expected answer. Let's review the concepts and try an easier question."
-        else:
-            # Python questions - use semantic similarity with dataset
-            similarity_score = evaluate_semantic_similarity(
-                last_question, 
-                answer, 
-                dataset_path='data/python_questions_dataset.csv',
-                subject='python'
-            )
-            correctness = score_to_correctness(similarity_score)
-            next_difficulty = score_to_difficulty_adjustment_conservative(similarity_score, current_difficulty)
-            
-            if expected_output:
-                # We know expected output, provide specific feedback
-                if similarity_score >= 4:
-                    feedback = f"Excellent! Your answer matches the expected output."
-                elif similarity_score == 3:
-                    feedback = f"Close! The expected answer is '{expected_output}'. Review the concept and try again."
-                elif similarity_score == 2:
-                    feedback = f"Not quite right. The expected answer is '{expected_output}'. Let's try an easier question."
-                else:
-                    feedback = f"That's incorrect. The expected answer is '{expected_output}'. Let's review the basics."
-            else:
-                # No expected output available
-                if similarity_score >= 4:
-                    feedback = "Great answer! Shows good understanding."
-                elif similarity_score == 3:
-                    feedback = "Partial understanding. Review the concepts and try again."
-                else:
-                    feedback = "That doesn't appear to be correct. Review the question and Python concepts, then try again."
+        # Convert similarity score to correctness and difficulty adjustment
+        correctness = score_to_correctness(similarity_score)
+        next_difficulty = score_to_difficulty_adjustment_conservative(similarity_score, current_difficulty)
         
-        evaluation = {
-            'similarity_score': similarity_score,
-            'correctness': correctness,
-            'next_difficulty': next_difficulty,
-            'micro_feedback': feedback
-        }
+        # Generate feedback based on similarity score
+        if similarity_score >= 0.95:
+            feedback = f"Perfect! That's exactly right. {explanation if explanation else ''}"
+        elif similarity_score >= 0.85:
+            feedback = f"Excellent! Your answer is correct. {explanation if explanation else ''}"
+        elif similarity_score >= 0.7:
+            feedback = f"Good job! That's correct. {explanation if explanation else ''}"
+        elif similarity_score >= 0.5:
+            feedback = f"Close, but not quite. The correct answer is: {correct_answer}. {explanation if explanation else ''}"
+        elif similarity_score >= 0.3:
+            feedback = f"Not quite right. The correct answer is: {correct_answer}. {explanation if explanation else 'Review the concepts and try again.'}"
+        else:
+            review_text = "Let's review the basics." if not explanation else explanation
+            feedback = f"Incorrect. The correct answer is: {correct_answer}. {review_text}"
     
-    similarity_score = evaluation.get('similarity_score', 3)  # Default to 3 if not provided
-    correctness = evaluation['correctness']
-    next_difficulty = clamp_difficulty(evaluation['next_difficulty'])
-    feedback = evaluation['micro_feedback']
+    # Clamp next difficulty to valid range
+    next_difficulty = clamp_difficulty(next_difficulty)
     
-    # Ensure difficulty doesn't jump after failures (conservative adjustment)
-    if similarity_score <= 2 and current_difficulty <= 2:
-        # After wrong answer at low difficulty, ensure we stay low
-        next_difficulty = min(next_difficulty, max(1, current_difficulty))
-    
-    # Add to history (including similarity score)
+    # Add to history (including similarity score and question_id)
     session_manager.add_to_history(
         session_id=session_id,
-        question=last_question,
+        question=current_question,
         answer=answer,
         correctness=correctness,
         difficulty=current_difficulty,
         feedback=feedback,
-        similarity_score=similarity_score
+        similarity_score=similarity_score,
+        question_id=question_id,
+        correct_answer=correct_answer
     )
     
     # Update session difficulty and increment turn
@@ -264,26 +210,35 @@ def process_answer():
     updated_session = session_manager.get_session(session_id)
     session_ended = updated_session['turn'] >= MAX_TURNS
     
-    # Get next question - ensure it matches the adjusted difficulty
+    # Get next question from dataset
     updated_history = updated_session['history']
-    if subject == 'algebra':
-        next_question = get_algebra_question(next_difficulty, updated_history)
-    else:
-        next_question = get_python_question(next_difficulty, updated_history)
+    next_question_data = get_question_from_dataset(sections=sections, difficulty=next_difficulty, history=updated_history)
     
     response = {
         'similarity_score': similarity_score,
         'correctness': correctness,
         'next_difficulty': next_difficulty,
         'feedback': feedback,
-        'next_question': next_question,
+        'correct_answer': correct_answer,
         'turn': updated_session['turn'],
         'session_ended': session_ended
     }
     
-    # Include expected answer if we found it from dataset (for display in history)
-    if expected_output:
-        response['expected_answer'] = expected_output
+    # Add next question data if available and session hasn't ended
+    if next_question_data and not session_ended:
+        response['next_question'] = next_question_data['question']
+        response['next_options'] = {
+            'A': next_question_data['option_a'],
+            'B': next_question_data['option_b'],
+            'C': next_question_data['option_c'],
+            'D': next_question_data['option_d']
+        }
+        response['next_correct_answer'] = next_question_data['correct_answer_value']
+        response['next_correct_answer_letter'] = next_question_data['correct_answer_letter']
+        response['next_question_id'] = next_question_data['question_id']
+        response['next_explanation'] = next_question_data['explanation']
+        response['next_section'] = next_question_data['section']
+        response['next_type'] = next_question_data['type']
     
     if session_ended:
         summary = session_manager.end_session(session_id)
@@ -324,50 +279,30 @@ def skip_question():
     if not session.get('active'):
         return jsonify({'error': 'Session has ended'}), 400
     
-    subject = session['subject']
+    sections = session.get('sections', ["Quantitative"])
     history = session['history']
     
-    # Get the last question to find expected answer
-    last_question = None
-    if history:
-        last_question = history[-1].get('question', 'Previous question')
-    else:
-        # If no history, get a question to determine expected answer
-        if subject == 'algebra':
-            last_question = get_algebra_question(1, [])
-        else:
-            last_question = get_python_question(1, [])
-    
-    # Try to get expected answer from dataset
+    # Get the last question's correct answer from history if available
     expected_answer = None
-    if subject == 'python':
-        from utils import load_question_dataset, find_expected_answer
-        dataset = load_question_dataset('data/python_questions_dataset.csv', 'python')
-        if dataset:
-            match = find_expected_answer(last_question, dataset, threshold=0.6)
-            if match and match.get('expected_answers'):
-                expected_answer = match['expected_answers'][0]
-    elif subject == 'algebra':
-        from utils import load_question_dataset, find_expected_answer
-        dataset = load_question_dataset('data/algebra_questions_dataset.csv', 'algebra')
-        if dataset:
-            match = find_expected_answer(last_question, dataset, threshold=0.6)
-            if match and match.get('expected_answers'):
-                expected_answer = match['expected_answers'][0]
+    if history:
+        last_entry = history[-1]
+        # Try to get correct answer from the last question's metadata
+        # (We'll need to store this in history when questions are asked)
+        expected_answer = last_entry.get('correct_answer')
     
     # Reset difficulty to 1
     session_manager.update_session(session_id, {
         'difficulty': 1
     })
     
-    # Get a level-1 question
-    if subject == 'algebra':
-        next_question = get_algebra_question(1, history)
-    else:
-        next_question = get_python_question(1, history)
+    # Get a level-1 question from dataset
+    next_question_data = get_question_from_dataset(sections=sections, difficulty=1, history=history)
     
     # Add skip to history with gentle feedback
-    feedback = "No worries! Let's try an easier question. Take your time."
+    last_question = history[-1].get('question', 'Previous question') if history else 'Question'
+    feedback = f"No worries! Let's try an easier question. Take your time."
+    if expected_answer:
+        feedback = f"No worries! The correct answer was: {expected_answer}. Let's try an easier question."
     
     session_manager.add_to_history(
         session_id=session_id,
@@ -376,7 +311,8 @@ def skip_question():
         correctness=False,
         difficulty=1,
         feedback=feedback,
-        similarity_score=1
+        similarity_score=0.0,
+        question_id=history[-1].get('question_id') if history else None
     )
     
     session_manager.increment_turn(session_id)
@@ -384,10 +320,25 @@ def skip_question():
     
     response = {
         'feedback': feedback,
-        'next_question': next_question,
         'difficulty': 1,
         'turn': updated_session['turn']
     }
+    
+    # Include next question data if available
+    if next_question_data:
+        response['next_question'] = next_question_data['question']
+        response['next_options'] = {
+            'A': next_question_data['option_a'],
+            'B': next_question_data['option_b'],
+            'C': next_question_data['option_c'],
+            'D': next_question_data['option_d']
+        }
+        response['next_correct_answer'] = next_question_data['correct_answer_value']
+        response['next_correct_answer_letter'] = next_question_data['correct_answer_letter']
+        response['next_question_id'] = next_question_data['question_id']
+        response['next_explanation'] = next_question_data['explanation']
+        response['next_section'] = next_question_data['section']
+        response['next_type'] = next_question_data['type']
     
     # Include expected answer if available
     if expected_answer:

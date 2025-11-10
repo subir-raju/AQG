@@ -11,107 +11,71 @@
     <div class="dashboard-container">
         <header class="dashboard-header">
             <h1>Adaptive Question Generation</h1>
-            <div class="tab-selector">
-                <button class="tab-btn active" data-subject="algebra">Algebra</button>
-                <button class="tab-btn" data-subject="python">Python</button>
-            </div>
         </header>
         
-        <!-- Algebra Dashboard -->
-        <div class="dashboard-card active" id="algebra-dashboard">
-            <div class="card-header">
-                <h2>Algebra Practice Session</h2>
-                <div class="session-controls">
-                    <button id="algebra-start" class="btn btn-primary">Start Session</button>
-                    <button id="algebra-end" class="btn btn-secondary" disabled>End Session</button>
-                </div>
-            </div>
-            
-            <!-- Progress Bar -->
-            <div class="progress-container">
-                <div class="progress-info">
-                    <span id="algebra-progress-text">0 / 15</span>
-                    <span class="difficulty-badge" id="algebra-difficulty">Difficulty: 1</span>
-                </div>
-                <div class="progress-bar">
-                    <div class="progress-fill" id="algebra-progress-fill" style="width: 0%"></div>
-                </div>
-            </div>
-            
-            <!-- Difficulty Graph -->
-            <div class="graph-container">
-                <h3>Difficulty Progression</h3>
-                <canvas id="algebra-difficulty-chart"></canvas>
-            </div>
-            
-            <!-- Current Question -->
-            <div class="current-question-card" id="algebra-current-question">
-                <div class="question-header">
-                    <span class="question-icon">📝</span>
-                    <span class="question-label">Current Question</span>
-                </div>
-                <div class="question-content" id="algebra-question-text">
-                    Click "Start Session" to begin
-                </div>
-                <div class="answer-input-container">
-                    <input type="text" id="algebra-input" class="answer-input" placeholder="Enter your answer..." disabled>
-                    <div class="answer-actions">
-                        <button id="algebra-submit" class="btn btn-primary" disabled>Submit</button>
-                        <button id="algebra-skip" class="btn btn-outline" disabled>I Don't Know</button>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- Steps List -->
-            <div class="steps-container">
-                <h3>Question History</h3>
-                <div class="steps-list" id="algebra-steps-list">
-                    <!-- Steps will be dynamically added here -->
-                </div>
+        <!-- Section Selection -->
+        <div class="section-selector">
+            <h3>Select Topics:</h3>
+            <div class="checkbox-group">
+                <label><input type="checkbox" value="Quantitative" checked> Quantitative</label>
+                <label><input type="checkbox" value="Verbal"> Verbal</label>
+                <label><input type="checkbox" value="Logical Reasoning"> Logical Reasoning</label>
+                <label><input type="checkbox" value="GK"> General Knowledge</label>
+                <label><input type="checkbox" value="Data Interpretation"> Data Interpretation</label>
             </div>
         </div>
         
-        <!-- Python Dashboard -->
-        <div class="dashboard-card" id="python-dashboard">
+        <!-- Main Dashboard -->
+        <div class="dashboard-card active">
             <div class="card-header">
-                <h2>Python Practice Session</h2>
+                <h2>Practice Session</h2>
                 <div class="session-controls">
-                    <button id="python-start" class="btn btn-primary">Start Session</button>
-                    <button id="python-end" class="btn btn-secondary" disabled>End Session</button>
+                    <button id="start-btn" class="btn btn-primary">Start Session</button>
+                    <button id="end-btn" class="btn btn-secondary" disabled>End Session</button>
                 </div>
             </div>
             
             <!-- Progress Bar -->
             <div class="progress-container">
                 <div class="progress-info">
-                    <span id="python-progress-text">0 / 15</span>
-                    <span class="difficulty-badge" id="python-difficulty">Difficulty: 1</span>
+                    <span id="progress-text">0 / 15</span>
+                    <span class="difficulty-badge" id="difficulty">Difficulty: 1</span>
                 </div>
                 <div class="progress-bar">
-                    <div class="progress-fill" id="python-progress-fill" style="width: 0%"></div>
+                    <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
                 </div>
             </div>
             
             <!-- Difficulty Graph -->
             <div class="graph-container">
                 <h3>Difficulty Progression</h3>
-                <canvas id="python-difficulty-chart"></canvas>
+                <canvas id="difficulty-chart"></canvas>
             </div>
             
             <!-- Current Question -->
-            <div class="current-question-card" id="python-current-question">
+            <div class="current-question-card">
                 <div class="question-header">
-                    <span class="question-icon">💻</span>
-                    <span class="question-label">Current Question</span>
+                    <span class="question-icon">📝</span>
+                    <span class="question-label" id="question-section">Current Question</span>
                 </div>
-                <div class="question-content" id="python-question-text">
+                <div class="question-content" id="question-text">
                     Click "Start Session" to begin
                 </div>
+                
+                <!-- Multiple Choice Options -->
+                <div class="options-container" id="options-container" style="display: none;">
+                    <button class="option-btn" data-option="A" id="option-a"></button>
+                    <button class="option-btn" data-option="B" id="option-b"></button>
+                    <button class="option-btn" data-option="C" id="option-c"></button>
+                    <button class="option-btn" data-option="D" id="option-d"></button>
+                </div>
+                
+                <!-- Text Input (fallback) -->
                 <div class="answer-input-container">
-                    <textarea id="python-input" class="answer-input code-input" placeholder="Enter your code answer..." disabled rows="4"></textarea>
+                    <input type="text" id="text-input" class="answer-input" placeholder="Or type your answer..." disabled>
                     <div class="answer-actions">
-                        <button id="python-submit" class="btn btn-primary" disabled>Submit</button>
-                        <button id="python-skip" class="btn btn-outline" disabled>I Don't Know</button>
+                        <button id="submit-btn" class="btn btn-primary" disabled>Submit</button>
+                        <button id="skip-btn" class="btn btn-outline" disabled>Skip</button>
                     </div>
                 </div>
             </div>
@@ -119,7 +83,7 @@
             <!-- Steps List -->
             <div class="steps-container">
                 <h3>Question History</h3>
-                <div class="steps-list" id="python-steps-list">
+                <div class="steps-list" id="steps-list">
                     <!-- Steps will be dynamically added here -->
                 </div>
             </div>
