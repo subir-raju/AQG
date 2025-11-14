@@ -1,135 +1,135 @@
+# app.py
 """
-Main Flask application for Adaptive Question Generation.
+Adaptive Descriptive Question Generation System
+Flask backend - Descriptive questions only (no MCQ)
+FIXED: Handles numpy float32 serialization
 """
 
 import os
 from flask import Flask, render_template, request, jsonify
 from dotenv import load_dotenv
+
+# Import descriptive question modules
+from descriptive_evaluator import DescriptiveAnswerEvaluator
+from descriptive_questions import get_descriptive_question
 from session_manager import session_manager
-from llm_client import evaluate_answer
-from utils import (clamp_difficulty, is_skip_response, get_question_from_dataset,
-                  evaluate_answer_cosine, score_to_correctness, 
-                  score_to_difficulty_adjustment_conservative)
 
 load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = os.getenv('FLASK_SECRET_KEY', 'dev-secret-key-change-in-production')
+app.secret_key = os.getenv(
+    'FLASK_SECRET_KEY', 'dev-secret-key-change-in-production')
+
 MAX_TURNS = int(os.getenv('MAX_TURNS', 15))
+
+# Initialize descriptive answer evaluator (singleton)
+descriptive_evaluator = DescriptiveAnswerEvaluator()
 
 
 @app.route('/')
 def index():
-    """Render the main chat interface with tabs."""
+    """Render the main interface."""
     return render_template('index.html')
 
 
 @app.route('/api/start', methods=['POST'])
 def start_session():
     """
-    Initialize a new session (UC1).
-    
+    Initialize a new descriptive question session.
+
     Request body:
-        {
-            "sections": ["Quantitative", "Verbal", "Logical Reasoning", "GK", "Data Interpretation"]
-        }
-    
+    {
+        "sections": ["Programming", "Algorithms", ...],
+        "question_type": "descriptive"
+    }
+
     Returns:
-        {
-            "session_id": str,
-            "question": str,
-            "options": {A, B, C, D},
-            "difficulty": int,
-            "turn": int,
-            "section": str
-        }
+    {
+        "session_id": str,
+        "question": str,
+        "reference_answer": str,
+        "keywords": list,
+        "difficulty": int,
+        "turn": int,
+        "question_type": "descriptive"
+    }
     """
     data = request.get_json()
-    sections = data.get('sections', ["Quantitative"])
-    
+    sections = data.get('sections', ["Programming"])
+
     # Validate sections
-    valid_sections = ["Quantitative", "Verbal", "Logical Reasoning", "GK", "Data Interpretation"]
     if not isinstance(sections, list) or not sections:
         return jsonify({'error': 'sections must be a non-empty list'}), 400
-    
-    for section in sections:
-        if section not in valid_sections:
-            return jsonify({'error': f'Invalid section: {section}. Must be one of {valid_sections}'}), 400
-    
+
     # Create new session
     session_id = session_manager.create_session(sections=sections)
-    
-    # Get first question
-    question_data = get_question_from_dataset(sections=sections, difficulty=1, history=[])
-    
-    if not question_data:
-        return jsonify({'error': 'No questions available for selected sections'}), 500
-    
+
+    # Mark as descriptive type
+    session_manager.update_session(
+        session_id, {'question_type': 'descriptive'})
+
+    # Get first descriptive question (difficulty 1)
+    question_data = get_descriptive_question(difficulty=1, history=[])
+
     return jsonify({
         'session_id': session_id,
         'question': question_data['question'],
-        'options': {
-            'A': question_data['option_a'],
-            'B': question_data['option_b'],
-            'C': question_data['option_c'],
-            'D': question_data['option_d']
-        },
-        'correct_answer': question_data['correct_answer_value'],
-        'correct_answer_letter': question_data['correct_answer_letter'],
-        'question_id': question_data['question_id'],
-        'explanation': question_data['explanation'],
+        'reference_answer': question_data['reference_answer'],
+        'keywords': question_data.get('keywords', []),
         'difficulty': 1,
         'turn': 1,
-        'section': question_data['section'],
-        'type': question_data['type']
+        'question_type': 'descriptive'
     })
 
 
 @app.route('/api/answer', methods=['POST'])
 def process_answer():
     """
-    Process learner's answer, evaluate, and adapt difficulty (UC2).
-    
+    Process learner's descriptive answer.
+
     Request body:
-        {
-            "session_id": str,
-            "answer": str,  # Can be A/B/C/D or free-form text
-            "question_data": {  # Current question data
-                "question": str,
-                "correct_answer": str,
-                "options": {A, B, C, D},
-                "question_id": str,
-                "explanation": str
-            }
+    {
+        "session_id": str,
+        "answer": str,
+        "question_data": {
+            "question": str,
+            "reference_answer": str,
+            "keywords": list
         }
-    
+    }
+
     Returns:
-        {
-            "correctness": bool,
-            "similarity_score": float,
-            "next_difficulty": int,
-            "feedback": str,
-            "next_question": str,
-            "next_options": {A, B, C, D},
-            "turn": int,
-            "session_ended": bool
-        }
+    {
+        "semantic_similarity": float,
+        "overall_score": int (1-5),
+        "correctness": bool,
+        "feedback": str,
+        "next_difficulty": int,
+        "next_question": str,
+        "next_reference_answer": str,
+        "next_keywords": list,
+        "turn": int,
+        "session_ended": bool,
+        "summary": dict (if ended)
+    }
     """
     data = request.get_json()
     session_id = data.get('session_id')
     answer = data.get('answer', '').strip()
     question_data = data.get('question_data', {})
-    
+
+    # Validation
     if not session_id:
         return jsonify({'error': 'session_id is required'}), 400
-    
+
     session = session_manager.get_session(session_id)
+
     if not session:
         return jsonify({'error': 'Session not found'}), 404
-    
+
     if not session.get('active'):
         return jsonify({'error': 'Session has ended'}), 400
-    
+
     # Check if max turns reached
     if session['turn'] >= MAX_TURNS:
         summary = session_manager.end_session(session_id)
@@ -137,57 +137,44 @@ def process_answer():
             'session_ended': True,
             'summary': summary
         })
-    
-    sections = session.get('sections', ["Quantitative"])
+
+    # Get question details
+    current_question = question_data.get('question', '')
+    reference_answer = question_data.get('reference_answer', '')
+    keywords = question_data.get('keywords', [])
     current_difficulty = session['difficulty']
     history = session['history']
-    
-    # Get question information from the provided question_data
-    current_question = question_data.get('question', '')
-    correct_answer = question_data.get('correct_answer', '')
-    correct_answer_letter = question_data.get('correct_answer_letter', '')
-    options = question_data.get('options', {})
-    question_id = question_data.get('question_id', '')
-    explanation = question_data.get('explanation', '')
-    
+
     # Handle skip responses
-    if is_skip_response(answer):
+    if answer.lower() in ['skip', 'skipped', '']:
         similarity_score = 0.0
+        overall_score = 1
         correctness = False
-        next_difficulty = 1
-        feedback = f"No worries! The correct answer was: {correct_answer}. Let's try an easier question."
+        next_difficulty = max(1, current_difficulty - 1)
+        feedback = "Question skipped. Let's try an easier one."
+
     else:
-        # Evaluate answer using cosine similarity
-        similarity_score = evaluate_answer_cosine(
+        # Evaluate using descriptive evaluator
+        eval_result = descriptive_evaluator.evaluate_answer(
             user_answer=answer,
-            correct_answer=correct_answer,
-            all_options=options,
-            correct_answer_letter=correct_answer_letter
+            reference_answer=reference_answer,
+            keywords=keywords
         )
-        
-        # Convert similarity score to correctness and difficulty adjustment
-        correctness = score_to_correctness(similarity_score)
-        next_difficulty = score_to_difficulty_adjustment_conservative(similarity_score, current_difficulty)
-        
-        # Generate feedback based on similarity score
-        if similarity_score >= 0.95:
-            feedback = f"Perfect! That's exactly right. {explanation if explanation else ''}"
-        elif similarity_score >= 0.85:
-            feedback = f"Excellent! Your answer is correct. {explanation if explanation else ''}"
-        elif similarity_score >= 0.7:
-            feedback = f"Good job! That's correct. {explanation if explanation else ''}"
-        elif similarity_score >= 0.5:
-            feedback = f"Close, but not quite. The correct answer is: {correct_answer}. {explanation if explanation else ''}"
-        elif similarity_score >= 0.3:
-            feedback = f"Not quite right. The correct answer is: {correct_answer}. {explanation if explanation else 'Review the concepts and try again.'}"
-        else:
-            review_text = "Let's review the basics." if not explanation else explanation
-            feedback = f"Incorrect. The correct answer is: {correct_answer}. {review_text}"
-    
+
+        similarity_score = eval_result['semantic_similarity']
+        overall_score = eval_result['overall_score']
+        correctness = eval_result['correctness']
+        feedback = eval_result['feedback']
+
+        # Determine next difficulty based on score
+        next_difficulty = descriptive_evaluator.determine_next_difficulty(
+            current_difficulty, overall_score
+        )
+
     # Clamp next difficulty to valid range
-    next_difficulty = clamp_difficulty(next_difficulty)
-    
-    # Add to history (including similarity score and question_id)
+    next_difficulty = max(1, min(5, next_difficulty))
+
+    # Add to history
     session_manager.add_to_history(
         session_id=session_id,
         question=current_question,
@@ -195,263 +182,105 @@ def process_answer():
         correctness=correctness,
         difficulty=current_difficulty,
         feedback=feedback,
-        similarity_score=similarity_score,
-        question_id=question_id,
-        correct_answer=correct_answer
+        similarity_score=overall_score,
+        correct_answer=reference_answer
     )
-    
-    # Update session difficulty and increment turn
-    session_manager.update_session(session_id, {
-        'difficulty': next_difficulty,
-    })
+
+    # Update session
+    session_manager.update_session(session_id, {'difficulty': next_difficulty})
     session_manager.increment_turn(session_id)
-    
-    # Check if max turns reached after this turn
+
+    # Check if session ended
     updated_session = session_manager.get_session(session_id)
     session_ended = updated_session['turn'] >= MAX_TURNS
-    
-    # Get next question from dataset
-    updated_history = updated_session['history']
-    next_question_data = get_question_from_dataset(sections=sections, difficulty=next_difficulty, history=updated_history)
-    
+
+    # CRITICAL FIX: Convert numpy types to Python types for JSON serialization
     response = {
-        'similarity_score': similarity_score,
-        'correctness': correctness,
-        'next_difficulty': next_difficulty,
-        'feedback': feedback,
-        'correct_answer': correct_answer,
-        'turn': updated_session['turn'],
-        'session_ended': session_ended
+        # Convert numpy.float32 to float
+        'semantic_similarity': float(similarity_score),
+        'overall_score': int(overall_score),  # Convert to int
+        'correctness': bool(correctness),  # Ensure bool
+        'next_difficulty': int(next_difficulty),  # Convert to int
+        'feedback': str(feedback),  # Ensure string
+        'reference_answer': str(reference_answer),  # Ensure string
+        'turn': int(updated_session['turn']),  # Convert to int
+        'session_ended': bool(session_ended),  # Ensure bool
+        'question_type': 'descriptive'
     }
-    
-    # Add next question data if available and session hasn't ended
-    if next_question_data and not session_ended:
-        response['next_question'] = next_question_data['question']
-        response['next_options'] = {
-            'A': next_question_data['option_a'],
-            'B': next_question_data['option_b'],
-            'C': next_question_data['option_c'],
-            'D': next_question_data['option_d']
-        }
-        response['next_correct_answer'] = next_question_data['correct_answer_value']
-        response['next_correct_answer_letter'] = next_question_data['correct_answer_letter']
-        response['next_question_id'] = next_question_data['question_id']
-        response['next_explanation'] = next_question_data['explanation']
-        response['next_section'] = next_question_data['section']
-        response['next_type'] = next_question_data['type']
-    
-    if session_ended:
+
+    # Add next question if session continues
+    if not session_ended:
+        updated_history = updated_session['history']
+        next_question_data = get_descriptive_question(
+            difficulty=next_difficulty,
+            history=updated_history
+        )
+
+        response['next_question'] = str(next_question_data['question'])
+        response['next_reference_answer'] = str(
+            next_question_data['reference_answer'])
+        response['next_keywords'] = list(
+            next_question_data.get('keywords', []))
+    else:
+        # Session ended, provide summary
         summary = session_manager.end_session(session_id)
         response['summary'] = summary
-    
-    return jsonify(response)
 
-
-@app.route('/api/skip', methods=['POST'])
-def skip_question():
-    """
-    Handle "I don't know" / skip responses (UC3).
-    Resets difficulty to 1 and shows gentle feedback.
-    
-    Request body:
-        {
-            "session_id": str
-        }
-    
-    Returns:
-        {
-            "feedback": str,
-            "next_question": str,
-            "difficulty": int,
-            "turn": int
-        }
-    """
-    data = request.get_json()
-    session_id = data.get('session_id')
-    
-    if not session_id:
-        return jsonify({'error': 'session_id is required'}), 400
-    
-    session = session_manager.get_session(session_id)
-    if not session:
-        return jsonify({'error': 'Session not found'}), 404
-    
-    if not session.get('active'):
-        return jsonify({'error': 'Session has ended'}), 400
-    
-    sections = session.get('sections', ["Quantitative"])
-    history = session['history']
-    
-    # Get the last question's correct answer from history if available
-    expected_answer = None
-    if history:
-        last_entry = history[-1]
-        # Try to get correct answer from the last question's metadata
-        # (We'll need to store this in history when questions are asked)
-        expected_answer = last_entry.get('correct_answer')
-    
-    # Reset difficulty to 1
-    session_manager.update_session(session_id, {
-        'difficulty': 1
-    })
-    
-    # Get a level-1 question from dataset
-    next_question_data = get_question_from_dataset(sections=sections, difficulty=1, history=history)
-    
-    # Add skip to history with gentle feedback
-    last_question = history[-1].get('question', 'Previous question') if history else 'Question'
-    feedback = f"No worries! Let's try an easier question. Take your time."
-    if expected_answer:
-        feedback = f"No worries! The correct answer was: {expected_answer}. Let's try an easier question."
-    
-    session_manager.add_to_history(
-        session_id=session_id,
-        question=last_question,
-        answer='[SKIPPED]',
-        correctness=False,
-        difficulty=1,
-        feedback=feedback,
-        similarity_score=0.0,
-        question_id=history[-1].get('question_id') if history else None
-    )
-    
-    session_manager.increment_turn(session_id)
-    updated_session = session_manager.get_session(session_id)
-    
-    response = {
-        'feedback': feedback,
-        'difficulty': 1,
-        'turn': updated_session['turn']
-    }
-    
-    # Include next question data if available
-    if next_question_data:
-        response['next_question'] = next_question_data['question']
-        response['next_options'] = {
-            'A': next_question_data['option_a'],
-            'B': next_question_data['option_b'],
-            'C': next_question_data['option_c'],
-            'D': next_question_data['option_d']
-        }
-        response['next_correct_answer'] = next_question_data['correct_answer_value']
-        response['next_correct_answer_letter'] = next_question_data['correct_answer_letter']
-        response['next_question_id'] = next_question_data['question_id']
-        response['next_explanation'] = next_question_data['explanation']
-        response['next_section'] = next_question_data['section']
-        response['next_type'] = next_question_data['type']
-    
-    # Include expected answer if available
-    if expected_answer:
-        response['expected_answer'] = expected_answer
-    
     return jsonify(response)
 
 
 @app.route('/api/end', methods=['POST'])
 def end_session():
     """
-    End the session and return summary (UC4).
-    
+    End the session manually and return summary.
+
     Request body:
-        {
-            "session_id": str
-        }
-    
+    {
+        "session_id": str
+    }
+
     Returns:
-        {
-            "summary": {
-                "session_id": str,
-                "subject": str,
-                "total_turns": int,
-                "difficulty_path": List[int],
-                "questions": List[str],
-                "answers": List[str],
-                "correctness": List[bool],
-                "feedback": List[str],
-                "correct_count": int,
-                "total_count": int
-            }
+    {
+        "summary": {
+            "total_questions": int,
+            "correct_answers": int,
+            "success_rate": float,
+            "average_score": float,
+            "final_difficulty": int,
+            "duration": str
         }
+    }
     """
     data = request.get_json()
     session_id = data.get('session_id')
-    
+
     if not session_id:
         return jsonify({'error': 'session_id is required'}), 400
-    
+
     summary = session_manager.end_session(session_id)
+
     if not summary:
         return jsonify({'error': 'Session not found'}), 404
-    
+
     return jsonify({'summary': summary})
 
 
-@app.route('/api/resume', methods=['GET'])
-def resume_session():
-    """
-    Resume existing session for a subject (UC5).
-    
-    Query parameters:
-        subject: "algebra" | "python"
-    
-    Returns:
-        {
-            "session_id": str,
-            "question": str,
-            "difficulty": int,
-            "turn": int,
-            "subject": str,
-            "resumed": bool
-        }
-        or creates new session if none exists
-    """
-    subject = request.args.get('subject', 'algebra').lower()
-    
-    if subject not in ['algebra', 'python']:
-        return jsonify({'error': 'Invalid subject. Must be "algebra" or "python"'}), 400
-    
-    # Try to find existing active session for this subject
-    session_id = session_manager.get_session_by_subject(subject)
-    
-    if session_id:
-        session = session_manager.get_session(session_id)
-        history = session['history']
-        difficulty = session['difficulty']
-        
-        # Get next question
-        if subject == 'algebra':
-            question = get_algebra_question(difficulty, history)
-        else:
-            question = get_python_question(difficulty, history)
-        
-        return jsonify({
-            'session_id': session_id,
-            'question': question,
-            'difficulty': difficulty,
-            'turn': session['turn'],
-            'subject': subject,
-            'resumed': True
-        })
-    else:
-        # No active session, create new one inline (don't call start_session as it expects POST)
-        session_id = session_manager.create_session(subject)
-        
-        # Get first question
-        if subject == 'algebra':
-            question = get_algebra_question(difficulty=1, history=[], use_variation=False)
-        else:
-            question = get_python_question(difficulty=1, history=[], use_variation=False, use_llm_generation=False)
-        
-        return jsonify({
-            'session_id': session_id,
-            'question': question,
-            'difficulty': 1,
-            'turn': 1,
-            'subject': subject,
-            'resumed': False
-        })
+@app.route('/health', methods=['GET'])
+def health_check():
+    """Health check endpoint."""
+    return jsonify({
+        'status': 'healthy',
+        'service': 'Adaptive Descriptive Question Generator',
+        'version': '1.0.0'
+    })
 
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    print("=" * 80)
+    print("🎓 ADAPTIVE DESCRIPTIVE QUESTION GENERATOR")
+    print("=" * 80)
+    print("Starting Flask server...")
+    print("Open your browser to: http://localhost:5050")
+    print("=" * 80)
 
+    app.run(debug=True, host='0.0.0.0', port=5050)

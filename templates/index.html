@@ -1,104 +1,121 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Adaptive Question Generation</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <title>Adaptive Descriptive Question Generator</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
+
 <body>
     <div class="dashboard-container">
-        <header class="dashboard-header">
-            <h1>Adaptive Question Generation</h1>
-        </header>
-        
-        <!-- Section Selection -->
-        <div class="section-selector">
-            <h3>Select Topics:</h3>
-            <div class="checkbox-group">
-                <label><input type="checkbox" value="Quantitative" checked> Quantitative</label>
-                <label><input type="checkbox" value="Verbal"> Verbal</label>
-                <label><input type="checkbox" value="Logical Reasoning"> Logical Reasoning</label>
-                <label><input type="checkbox" value="GK"> General Knowledge</label>
-                <label><input type="checkbox" value="Data Interpretation"> Data Interpretation</label>
-            </div>
+        <!-- Header -->
+        <div class="dashboard-header">
+            <h1>🎓 Adaptive Descriptive Question Generator</h1>
+            <p>Answer descriptive questions and improve your knowledge progressively</p>
         </div>
-        
-        <!-- Main Dashboard -->
-        <div class="dashboard-card active">
-            <div class="card-header">
-                <h2>Practice Session</h2>
-                <div class="session-controls">
-                    <button id="start-btn" class="btn btn-primary">Start Session</button>
-                    <button id="end-btn" class="btn btn-secondary" disabled>End Session</button>
-                </div>
+
+        <!-- Section Selector -->
+        <div class="section-selector">
+            <h3>Select Topics</h3>
+            <div class="checkbox-group">
+                <label>
+                    <input type="checkbox" value="Programming" checked>
+                    Programming & Computer Science
+                </label>
+                <label>
+                    <input type="checkbox" value="Algorithms">
+                    Algorithms & Data Structures
+                </label>
+                <label>
+                    <input type="checkbox" value="Systems">
+                    Systems & Architecture
+                </label>
+                <label>
+                    <input type="checkbox" value="WebDev">
+                    Web Development
+                </label>
+                <label>
+                    <input type="checkbox" value="Database">
+                    Databases & Storage
+                </label>
             </div>
-            
+            <button class="btn btn-primary" id="start-btn">Start Session</button>
+        </div>
+
+        <!-- Main Question Card -->
+        <div class="dashboard-card" id="question-card" style="display: none;">
             <!-- Progress Bar -->
             <div class="progress-container">
                 <div class="progress-info">
                     <span id="progress-text">0 / 15</span>
-                    <span class="difficulty-badge" id="difficulty">Difficulty: 1</span>
+                    <span class="difficulty-badge" id="difficulty-badge">Difficulty: 1</span>
                 </div>
                 <div class="progress-bar">
-                    <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+                    <div class="progress-fill" id="progress-fill"></div>
                 </div>
             </div>
-            
-            <!-- Difficulty Graph -->
-            <div class="graph-container">
-                <h3>Difficulty Progression</h3>
-                <canvas id="difficulty-chart"></canvas>
-            </div>
-            
+
             <!-- Current Question -->
             <div class="current-question-card">
                 <div class="question-header">
-                    <span class="question-icon">📝</span>
-                    <span class="question-label" id="question-section">Current Question</span>
+                    <span class="question-icon">❓</span>
+                    <span class="question-label" id="question-section">Descriptive Question</span>
                 </div>
                 <div class="question-content" id="question-text">
                     Click "Start Session" to begin
                 </div>
-                
-                <!-- Multiple Choice Options -->
-                <div class="options-container" id="options-container" style="display: none;">
-                    <button class="option-btn" data-option="A" id="option-a"></button>
-                    <button class="option-btn" data-option="B" id="option-b"></button>
-                    <button class="option-btn" data-option="C" id="option-c"></button>
-                    <button class="option-btn" data-option="D" id="option-d"></button>
-                </div>
-                
-                <!-- Text Input (fallback) -->
+
+                <!-- Descriptive Answer Input -->
                 <div class="answer-input-container">
-                    <input type="text" id="text-input" class="answer-input" placeholder="Or type your answer..." disabled>
-                    <div class="answer-actions">
-                        <button id="submit-btn" class="btn btn-primary" disabled>Submit</button>
-                        <button id="skip-btn" class="btn btn-outline" disabled>Skip</button>
+                    <label for="descriptive-input">Your Answer:</label>
+                    <textarea class="answer-input" id="descriptive-input" rows="8"
+                        placeholder="Type your detailed answer here. Be clear and explain your reasoning thoroughly..."></textarea>
+                    <div class="input-helper">
+                        <span class="helper-text">💡 Tip: Quality matters more than length. Focus on key
+                            concepts.</span>
+                        <span class="char-counter"><span id="char-count">0</span> characters</span>
                     </div>
                 </div>
+
+                <!-- Action Buttons -->
+                <div class="answer-actions">
+                    <button class="btn btn-primary" id="submit-btn" disabled>Submit Answer</button>
+                    <button class="btn btn-secondary" id="skip-btn" disabled>Skip Question</button>
+                    <button class="btn btn-outline" id="end-btn" disabled>End Session</button>
+                </div>
             </div>
-            
-            <!-- Steps List -->
+
+            <!-- Steps History -->
             <div class="steps-container">
-                <h3>Question History</h3>
+                <h3>📊 Answer History</h3>
                 <div class="steps-list" id="steps-list">
-                    <!-- Steps will be dynamically added here -->
+                    <p class="no-history">No answers yet. Start answering questions!</p>
                 </div>
             </div>
         </div>
+
+        <!-- Difficulty Graph -->
+        <div class="graph-container" id="graph-container" style="display: none;">
+            <h3>📈 Difficulty Progression</h3>
+            <canvas id="difficulty-chart"></canvas>
+        </div>
     </div>
-    
+
     <!-- Summary Modal -->
     <div id="summary-modal" class="modal">
         <div class="modal-content">
             <span class="close">&times;</span>
-            <h2>Session Summary</h2>
+            <h2>🎉 Session Summary</h2>
             <div id="summary-content"></div>
+            <button class="btn btn-primary"
+                onclick="document.getElementById('summary-modal').style.display='none'">Close</button>
         </div>
     </div>
-    
-    <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+
+    <script src="/static/js/script.js"></script>
 </body>
+
 </html>

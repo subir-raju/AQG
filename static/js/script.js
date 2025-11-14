@@ -1,5 +1,248 @@
 // Session state
 let session = {
+  sessionId: null,
+  active: false,
+  difficulty: 1,
+  turn: 1,
+  steps: [],
+  difficultyHistory: [],
+  currentQuestion: null,
+  currentReferenceAnswer: null,
+  currentKeywords: null,
+};
+
+const MAX_TURNS = 15;
+let difficultyChart = null;
+
+// INITIALIZATION
+
+document.addEventListener("DOMContentLoaded", function () {
+  console.log("🎓 Adaptive Descriptive Question Generator Loaded");
+  initializeButtons();
+  initializeDescriptiveInput();
+  initializeModal();
+  initializeDifficultyGraph();
+});
+
+// Initialize all buttons
+function initializeButtons() {
+  document.getElementById("start-btn").addEventListener("click", startSession);
+  document.getElementById("end-btn").addEventListener("click", endSession);
+  document.getElementById("submit-btn").addEventListener("click", submitAnswer);
+  document.getElementById("skip-btn").addEventListener("click", skipQuestion);
+}
+
+// Initialize descriptive answer textarea
+function initializeDescriptiveInput() {
+  const descriptiveInput = document.getElementById("descriptive-input");
+  const charCount = document.getElementById("char-count");
+  const submitBtn = document.getElementById("submit-btn");
+
+  if (descriptiveInput) {
+    descriptiveInput.addEventListener("input", function () {
+      const length = this.value.trim().length;
+      charCount.textContent = length;
+
+      // Enable submit button if there's text and session is active
+      if (session.active) {
+        submitBtn.disabled = length === 0;
+      }
+    });
+
+    // Allow Ctrl/Cmd+Enter to submit
+    descriptiveInput.addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        if (!submitBtn.disabled) {
+          submitAnswer();
+        }
+      }
+    });
+  }
+}
+
+// Initialize modal for summary
+function initializeModal() {
+  const modal = document.getElementById("summary-modal");
+  const closeBtn = document.querySelector(".close");
+
+  closeBtn.onclick = function () {
+    modal.style.display = "none";
+  };
+
+  window.onclick = function (event) {
+    if (event.target == modal) {
+      modal.style.display = "none";
+    }
+  };
+}
+
+// Initialize difficulty progression chart
+function initializeDifficultyGraph() {
+  const ctx = document.getElementById("difficulty-chart").getContext("2d");
+  difficultyChart = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: "Difficulty Level",
+          data: [],
+          borderColor: "rgb(75, 192, 192)",
+          backgroundColor: "rgba(75, 192, 192, 0.1)",
+          tension: 0.3,
+          fill: true,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        y: {
+          beginAtZero: true,
+          max: 5,
+          min: 1,
+          ticks: {
+            stepSize: 1,
+          },
+          title: {
+            display: true,
+            text: "Difficulty Level",
+          },
+        },
+        x: {
+          title: {
+            display: true,
+            text: "Question Number",
+          },
+        },
+      },
+      plugins: {
+        legend: {
+          display: true,
+          position: "top",
+        },
+      },
+    },
+  });
+}
+
+// Update difficulty graph with new data
+function updateDifficultyGraph(turn, difficulty) {
+  session.difficultyHistory.push({ turn, difficulty });
+  difficultyChart.data.labels.push(`Q${turn}`);
+  difficultyChart.data.datasets[0].data.push(difficulty);
+  difficultyChart.update();
+}
+
+// API COMMUNICATION
+
+// Generic API call helper
+async function apiCall(endpoint, method = "GET", data = null) {
+  try {
+    const options = {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+      },
+    };
+
+    if (data) {
+      options.body = JSON.stringify(data);
+    }
+
+    const response = await fetch(endpoint, options);
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || "Request failed");
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error("API call failed:", error);
+    alert(`Error: ${error.message}`);
+    return null;
+  }
+}
+
+// Get selected sections/topics
+function getSelectedSections() {
+  const checkboxes = document.querySelectorAll(
+    '.checkbox-group input[type="checkbox"]:checked'
+  );
+  return Array.from(checkboxes).map((cb) => cb.value);
+}
+
+// SESSION MANAGEMENT
+
+// Start a new session
+async function startSession() {
+  const sections = getSelectedSections();
+
+  if (sections.length === 0) {
+    alert("Please select at least one topic!");
+    return;
+  }
+
+  console.log("Starting descriptive question session");
+
+  // Always use descriptive mode
+  const result = await apiCall("/api/start", "POST", {
+    sections,
+    question_type: "descriptive",
+  });
+
+  if (result) {
+    // Initialize session state
+    session.sessionId = result.session_id;
+    session.active = true;
+    session.difficulty = result.difficulty;
+    session.turn = result.turn;
+    session.steps = [];
+    session.difficultyHistory = [];
+
+    // Display first question
+    displayDescriptiveQuestion(
+      result.question,
+      result.reference_answer,
+      result.keywords
+    );
+
+    // Update UI
+    updateProgress(result.turn, MAX_TURNS);
+    updateDifficulty(result.difficulty);
+    updateButtonStates(true);
+    clearInput();
+
+    // Show containers
+    document.getElementById("question-card").style.display = "block";
+    document.getElementById("graph-container").style.display = "block";
+
+    // Initialize graph with starting difficulty
+    updateDifficultyGraph(1, result.difficulty);
+  }
+}
+
+// End the current session
+async function endSession() {
+  if (!confirm("Are you sure you want to end the session?")) {
+    return;
+  }
+
+  const result = await apiCall("/api/end", "POST", {
+    session_id: session.sessionId,
+  });
+
+  if (result) {
+    showSummary(result.summary);
+    resetSession();
+  }
+}
+
+// Reset session to initial state
+function resetSession() {
+  session = {
     sessionId: null,
     active: false,
     difficulty: 1,
@@ -7,445 +250,311 @@ let session = {
     steps: [],
     difficultyHistory: [],
     currentQuestion: null,
-    currentOptions: null,
-    currentQuestionId: null,
-    currentCorrectAnswer: null,
-    currentCorrectAnswerLetter: null,
-    currentExplanation: null,
-    selectedOption: null
-};
+    currentReferenceAnswer: null,
+    currentKeywords: null,
+  };
 
-const MAX_TURNS = 15;
+  // Hide question and graph containers
+  document.getElementById("question-card").style.display = "none";
+  document.getElementById("graph-container").style.display = "none";
 
-// Chart instance
-let difficultyChart = null;
+  // Clear history
+  const stepsList = document.getElementById("steps-list");
+  stepsList.innerHTML =
+    '<p class="no-history">No answers yet. Start answering questions!</p>';
 
-// Initialize on page load
-document.addEventListener('DOMContentLoaded', function() {
-    initializeButtons();
-    initializeModal();
-    initializeDifficultyGraph();
-    initializeOptions();
-});
+  // Reset graph
+  difficultyChart.data.labels = [];
+  difficultyChart.data.datasets[0].data = [];
+  difficultyChart.update();
 
-// Initialize buttons
-function initializeButtons() {
-    document.getElementById('start-btn').addEventListener('click', startSession);
-    document.getElementById('end-btn').addEventListener('click', endSession);
-    document.getElementById('submit-btn').addEventListener('click', submitAnswer);
-    document.getElementById('skip-btn').addEventListener('click', skipQuestion);
-    
-    // Allow Enter key to submit
-    document.getElementById('text-input').addEventListener('keypress', function(e) {
-        if (e.key === 'Enter' && !document.getElementById('submit-btn').disabled) {
-            submitAnswer();
-        }
-    });
+  updateButtonStates(false);
+  clearInput();
 }
 
-// Initialize option buttons
-function initializeOptions() {
-    const optionButtons = document.querySelectorAll('.option-btn');
-    optionButtons.forEach(btn => {
-        btn.addEventListener('click', function() {
-            selectOption(this.getAttribute('data-option'));
-        });
-    });
+// QUESTION DISPLAY
+
+// Display a descriptive question
+function displayDescriptiveQuestion(question, referenceAnswer, keywords) {
+  console.log("Displaying descriptive question");
+
+  // Update question text
+  document.getElementById("question-text").textContent = question;
+  document.getElementById("question-section").textContent =
+    "Descriptive Question";
+
+  // Store current question data
+  session.currentQuestion = question;
+  session.currentReferenceAnswer = referenceAnswer || "";
+  session.currentKeywords = keywords || [];
+
+  // Clear previous answer
+  clearInput();
 }
 
-// Select an option
-function selectOption(option) {
-    session.selectedOption = option;
-    
-    // Visual feedback
-    document.querySelectorAll('.option-btn').forEach(btn => {
-        btn.classList.remove('selected');
-    });
-    document.querySelector(`[data-option="${option}"]`).classList.add('selected');
-    
-    // Enable submit button
-    document.getElementById('submit-btn').disabled = false;
-}
+// ANSWER SUBMISSION
 
-// Initialize modal
-function initializeModal() {
-    const modal = document.getElementById('summary-modal');
-    const closeBtn = document.querySelector('.close');
-    
-    closeBtn.onclick = function() {
-        modal.style.display = 'none';
-    };
-    
-    window.onclick = function(event) {
-        if (event.target == modal) {
-            modal.style.display = 'none';
-        }
-    };
-}
-
-// Initialize difficulty graph
-function initializeDifficultyGraph() {
-    const ctx = document.getElementById('difficulty-chart').getContext('2d');
-    difficultyChart = new Chart(ctx, {
-        type: 'line',
-        data: {
-            labels: [],
-            datasets: [{
-                label: 'Difficulty Level',
-                data: [],
-                borderColor: 'rgb(75, 192, 192)',
-                backgroundColor: 'rgba(75, 192, 192, 0.1)',
-                tension: 0.1
-            }]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            scales: {
-                y: {
-                    beginAtZero: true,
-                    max: 5,
-                    ticks: {
-                        stepSize: 1
-                    }
-                }
-            }
-        }
-    });
-}
-
-// Update difficulty graph
-function updateDifficultyGraph(turn, difficulty) {
-    session.difficultyHistory.push({turn, difficulty});
-    difficultyChart.data.labels.push(`Q${turn}`);
-    difficultyChart.data.datasets[0].data.push(difficulty);
-    difficultyChart.update();
-}
-
-// API call helper
-async function apiCall(endpoint, method = 'GET', data = null) {
-    try {
-        const options = {
-            method,
-            headers: {
-                'Content-Type': 'application/json'
-            }
-        };
-        
-        if (data) {
-            options.body = JSON.stringify(data);
-        }
-        
-        const response = await fetch(endpoint, options);
-        if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.error || 'Request failed');
-        }
-        
-        return await response.json();
-    } catch (error) {
-        console.error('API call failed:', error);
-        alert(`Error: ${error.message}`);
-        return null;
-    }
-}
-
-// Get selected sections
-function getSelectedSections() {
-    const checkboxes = document.querySelectorAll('.checkbox-group input[type="checkbox"]:checked');
-    return Array.from(checkboxes).map(cb => cb.value);
-}
-
-// Start Session
-async function startSession() {
-    const sections = getSelectedSections();
-    
-    if (sections.length === 0) {
-        alert('Please select at least one topic!');
-        return;
-    }
-    
-    const result = await apiCall('/api/start', 'POST', { sections });
-    
-    if (result) {
-        session.sessionId = result.session_id;
-        session.active = true;
-        session.difficulty = result.difficulty;
-        session.turn = result.turn;
-        session.steps = [];
-        session.difficultyHistory = [];
-        session.selectedOption = null;
-        
-        // Initialize graph with starting difficulty
-        updateDifficultyGraph(1, result.difficulty);
-        
-        // Display first question
-        displayQuestion(result.question, result.options, result.section, result.type, result.correct_answer, result.question_id, result.explanation, result.correct_answer_letter);
-        
-        // Update UI
-        updateProgress(result.turn, MAX_TURNS);
-        updateDifficulty(result.difficulty);
-        updateButtonStates(true);
-        clearInputs();
-    }
-}
-
-// Display question with options
-function displayQuestion(question, options, section, type, correctAnswer, questionId, explanation, correctAnswerLetter) {
-    document.getElementById('question-text').textContent = question;
-    document.getElementById('question-section').textContent = `${section} - ${type || ''}`;
-    
-    // Store current question data
-    session.currentQuestion = question;
-    session.currentOptions = options;
-    session.currentCorrectAnswer = correctAnswer || '';
-    session.currentCorrectAnswerLetter = correctAnswerLetter || '';
-    session.currentQuestionId = questionId || '';
-    session.currentExplanation = explanation || '';
-    
-    // Display options
-    if (options) {
-        document.getElementById('options-container').style.display = 'grid';
-        document.getElementById('option-a').textContent = `A) ${options.A}`;
-        document.getElementById('option-b').textContent = `B) ${options.B}`;
-        document.getElementById('option-c').textContent = `C) ${options.C}`;
-        document.getElementById('option-d').textContent = `D) ${options.D}`;
-        
-        // Clear previous selection
-        document.querySelectorAll('.option-btn').forEach(btn => {
-            btn.classList.remove('selected', 'correct', 'incorrect');
-        });
-        session.selectedOption = null;
-    } else {
-        document.getElementById('options-container').style.display = 'none';
-    }
-}
-
-// Submit Answer
+// Submit user's answer
 async function submitAnswer() {
-    const textAnswer = document.getElementById('text-input').value.trim();
-    const answer = session.selectedOption || textAnswer;
-    
-    if (!answer) {
-        alert('Please select an option or enter an answer!');
-        return;
+  const answer = document.getElementById("descriptive-input").value.trim();
+
+  if (!answer) {
+    alert("Please enter your answer!");
+    return;
+  }
+
+  // Disable submit button to prevent double submission
+  document.getElementById("submit-btn").disabled = true;
+
+  // Prepare question data
+  const questionData = {
+    question: session.currentQuestion,
+    reference_answer: session.currentReferenceAnswer,
+    keywords: session.currentKeywords,
+  };
+
+  // Submit answer to backend
+  const result = await apiCall("/api/answer", "POST", {
+    session_id: session.sessionId,
+    answer: answer,
+    question_data: questionData,
+  });
+
+  if (result) {
+    // Add to history display
+    addToHistory(
+      session.currentQuestion,
+      answer,
+      result.correctness,
+      result.overall_score || result.similarity_score || 0,
+      result.feedback,
+      result.reference_answer
+    );
+
+    // Update session state
+    session.difficulty = result.next_difficulty;
+    session.turn = result.turn;
+
+    // Update graph
+    updateDifficultyGraph(result.turn, result.next_difficulty);
+
+    // Update UI
+    updateProgress(result.turn, MAX_TURNS);
+    updateDifficulty(result.next_difficulty);
+
+    // Check if session ended
+    if (result.session_ended) {
+      showSummary(result.summary);
+      resetSession();
+    } else if (result.next_question) {
+      // Display next question
+      displayDescriptiveQuestion(
+        result.next_question,
+        result.next_reference_answer,
+        result.next_keywords
+      );
+      clearInput();
     }
-    
-    // Prepare question_data for the backend
-    const questionData = {
-        question: session.currentQuestion,
-        options: session.currentOptions,
-        question_id: session.currentQuestionId,
-        correct_answer: session.currentCorrectAnswer,
-        correct_answer_letter: session.currentCorrectAnswerLetter,
-        explanation: session.currentExplanation
-    };
-    
-    const result = await apiCall('/api/answer', 'POST', { 
-        session_id: session.sessionId,
-        answer: answer,
-        question_data: questionData
-    });
-    
-    if (result) {
-        // Store correct answer for history
-        session.currentCorrectAnswer = result.correct_answer;
-        
-        // Add to history
-        addToHistory(session.currentQuestion, answer, result.correctness, result.similarity_score, result.feedback, result.correct_answer);
-        
-        // Update session state
-        session.difficulty = result.next_difficulty;
-        session.turn = result.turn;
-        
-        // Update graph
-        updateDifficultyGraph(result.turn, result.next_difficulty);
-        
-        // Update UI
-        updateProgress(result.turn, MAX_TURNS);
-        updateDifficulty(result.next_difficulty);
-        
-        if (result.session_ended) {
-            showSummary(result.summary);
-            resetSession();
-        } else if (result.next_question) {
-            // Display next question
-            displayQuestion(
-                result.next_question, 
-                result.next_options, 
-                result.next_section, 
-                result.next_type,
-                result.next_correct_answer,
-                result.next_question_id,
-                result.next_explanation,
-                result.next_correct_answer_letter
-            );
-            clearInputs();
-        }
-    }
+  } else {
+    // Re-enable submit button if error occurred
+    document.getElementById("submit-btn").disabled = false;
+  }
 }
 
-// Skip Question
+// Skip current question
 async function skipQuestion() {
-    if (!confirm('Are you sure you want to skip this question?')) {
-        return;
-    }
-    
-    const result = await apiCall('/api/skip', 'POST', { 
-        session_id: session.sessionId 
-    });
-    
-    if (result) {
-        addToHistory(session.currentQuestion, '[SKIPPED]', false, 0, result.feedback, result.expected_answer);
-        
-        session.difficulty = result.difficulty;
-        session.turn = result.turn;
-        
-        if (result.next_question) {
-            displayQuestion(
-                result.next_question, 
-                result.next_options,
-                result.next_section || '',
-                result.next_type || '',
-                result.next_correct_answer || '',
-                result.next_question_id || '',
-                result.next_explanation || '',
-                result.next_correct_answer_letter || ''
-            );
-            clearInputs();
-        }
-        
-        updateProgress(result.turn, MAX_TURNS);
-        updateDifficulty(result.difficulty);
-    }
+  if (!confirm("Are you sure you want to skip this question?")) {
+    return;
+  }
+
+  // Set answer as "skip" and submit
+  document.getElementById("descriptive-input").value = "skip";
+  await submitAnswer();
 }
 
-// End Session
-async function endSession() {
-    if (!confirm('Are you sure you want to end the session?')) {
-        return;
-    }
-    
-    const result = await apiCall('/api/end', 'POST', { 
-        session_id: session.sessionId 
-    });
-    
-    if (result) {
-        showSummary(result.summary);
-        resetSession();
-    }
-}
+// HISTORY & FEEDBACK
 
-// Add to history
-function addToHistory(question, answer, correctness, score, feedback, correctAnswer) {
-    const stepsList = document.getElementById('steps-list');
-    const stepDiv = document.createElement('div');
-    stepDiv.className = `step ${correctness ? 'correct' : 'incorrect'}`;
-    
-    stepDiv.innerHTML = `
-        <div class="step-header">
-            <span class="step-icon">${correctness ? '✓' : '✗'}</span>
-            <span class="step-number">Question ${session.turn}</span>
-            <span class="step-score">Score: ${(score * 100).toFixed(0)}%</span>
-        </div>
+// Add answer to history display
+function addToHistory(
+  question,
+  answer,
+  correctness,
+  score,
+  feedback,
+  correctAnswer
+) {
+  const stepsList = document.getElementById("steps-list");
+
+  // Remove "no history" message if present
+  const noHistory = stepsList.querySelector(".no-history");
+  if (noHistory) {
+    noHistory.remove();
+  }
+
+  // Create history item
+  const stepDiv = document.createElement("div");
+  stepDiv.className = `step-item ${correctness ? "completed" : "incorrect"}`;
+
+  // Truncate long answers for display
+  const displayAnswer =
+    answer.length > 150 ? answer.substring(0, 150) + "..." : answer;
+  const displayCorrectAnswer =
+    correctAnswer && correctAnswer.length > 200
+      ? correctAnswer.substring(0, 200) + "..."
+      : correctAnswer;
+
+  const scoreDisplay = typeof score === "number" ? score.toFixed(2) : score;
+  const scoreLabel = typeof score === "number" && score <= 5 ? `/5` : "";
+
+  stepDiv.innerHTML = `
+        <div class="step-icon">${correctness ? "✓" : "✗"}</div>
         <div class="step-content">
-            <p><strong>Q:</strong> ${question}</p>
-            <p><strong>Your Answer:</strong> ${answer}</p>
-            ${correctAnswer ? `<p><strong>Correct Answer:</strong> ${correctAnswer}</p>` : ''}
-            <p class="feedback">${feedback}</p>
+            <div class="step-question"><strong>Q:</strong> ${question}</div>
+            <div class="step-answer"><strong>Your Answer:</strong> ${displayAnswer}</div>
+            ${
+              correctAnswer
+                ? `<div class="step-reference"><strong>Reference:</strong> ${displayCorrectAnswer}</div>`
+                : ""
+            }
+            <div class="step-feedback"><strong>Feedback:</strong> ${feedback}</div>
+            <div class="step-meta">
+                <span class="score-badge ${
+                  correctness ? "correct" : "incorrect"
+                }">
+                    Score: ${scoreDisplay}${scoreLabel}
+                </span>
+            </div>
         </div>
     `;
-    
-    stepsList.insertBefore(stepDiv, stepsList.firstChild);
+
+  stepsList.appendChild(stepDiv);
+
+  // Scroll to bottom to show latest answer
+  stepsList.scrollTop = stepsList.scrollHeight;
 }
 
-// Show summary modal
+// SUMMARY DISPLAY
+
+// Show session summary in modal
 function showSummary(summary) {
-    const modal = document.getElementById('summary-modal');
-    const content = document.getElementById('summary-content');
-    
-    const correctCount = summary.correct_count;
-    const totalCount = summary.total_count;
-    const percentage = totalCount > 0 ? ((correctCount / totalCount) * 100).toFixed(1) : 0;
-    
-    content.innerHTML = `
+  const modal = document.getElementById("summary-modal");
+  const content = document.getElementById("summary-content");
+
+  // Calculate performance grade
+  const successRate = summary.success_rate;
+  let grade = "Needs Improvement";
+  let gradeColor = "#f44336";
+
+  if (successRate >= 80) {
+    grade = "Excellent";
+    gradeColor = "#4CAF50";
+  } else if (successRate >= 60) {
+    grade = "Good";
+    gradeColor = "#2196F3";
+  } else if (successRate >= 40) {
+    grade = "Fair";
+    gradeColor = "#FF9800";
+  }
+
+  content.innerHTML = `
+        <div class="summary-grade" style="text-align: center; margin-bottom: 20px;">
+            <h1 style="color: ${gradeColor}; margin: 0;">${grade}</h1>
+            <p style="font-size: 18px; color: #666;">Overall Performance</p>
+        </div>
+        
         <div class="summary-stats">
-            <div class="stat">
-                <h3>${correctCount}/${totalCount}</h3>
-                <p>Correct Answers</p>
+            <div class="stat-box">
+                <div class="stat-value">${summary.total_questions}</div>
+                <div class="stat-label">Total Questions</div>
             </div>
-            <div class="stat">
-                <h3>${percentage}%</h3>
-                <p>Success Rate</p>
+            <div class="stat-box">
+                <div class="stat-value">${summary.correct_answers}</div>
+                <div class="stat-label">Correct Answers</div>
             </div>
-            <div class="stat">
-                <h3>${summary.average_score.toFixed(1)}</h3>
-                <p>Average Score</p>
+            <div class="stat-box">
+                <div class="stat-value">${summary.success_rate.toFixed(
+                  1
+                )}%</div>
+                <div class="stat-label">Success Rate</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-value">${summary.average_score.toFixed(
+                  2
+                )}</div>
+                <div class="stat-label">Average Score</div>
             </div>
         </div>
-        <button class="btn btn-primary" onclick="location.reload()">Start New Session</button>
+        
+        <div class="summary-details">
+            <p><strong>Starting Difficulty:</strong> Level 1</p>
+            <p><strong>Final Difficulty:</strong> Level ${
+              summary.final_difficulty
+            }</p>
+            <p><strong>Session Duration:</strong> ${summary.duration}</p>
+        </div>
+        
+        <div class="summary-message">
+            <p>${getSummaryMessage(successRate, summary.final_difficulty)}</p>
+        </div>
     `;
-    
-    modal.style.display = 'block';
+
+  modal.style.display = "block";
 }
 
-// Reset session
-function resetSession() {
-    session = {
-        sessionId: null,
-        active: false,
-        difficulty: 1,
-        turn: 1,
-        steps: [],
-        difficultyHistory: [],
-        currentQuestion: null,
-        currentOptions: null,
-        selectedOption: null
-    };
-    
-    updateButtonStates(false);
-    document.getElementById('question-text').textContent = 'Click "Start Session" to begin';
-    document.getElementById('options-container').style.display = 'none';
-    clearInputs();
-    
-    // Reset graph
-    difficultyChart.data.labels = [];
-    difficultyChart.data.datasets[0].data = [];
-    difficultyChart.update();
+// Get personalized summary message
+function getSummaryMessage(successRate, finalDifficulty) {
+  if (successRate >= 80 && finalDifficulty >= 4) {
+    return "🎉 Outstanding performance! You demonstrated strong understanding across all difficulty levels.";
+  } else if (successRate >= 60) {
+    return "👍 Good work! Keep practicing to improve further.";
+  } else if (successRate >= 40) {
+    return "📚 Fair effort. Review the reference answers and try again to strengthen your understanding.";
+  } else {
+    return "💪 Don't worry! Learning takes time. Review the concepts and practice more.";
+  }
 }
 
-// Update progress
-function updateProgress(turn, max) {
-    const percentage = (turn / max) * 100;
-    document.getElementById('progress-text').textContent = `${turn} / ${max}`;
-    document.getElementById('progress-fill').style.width = `${percentage}%`;
+// UI UPDATE FUNCTIONS
+
+// Update progress bar
+function updateProgress(current, max) {
+  const percentage = (current / max) * 100;
+  document.getElementById("progress-text").textContent = `${current} / ${max}`;
+  document.getElementById("progress-fill").style.width = `${percentage}%`;
 }
 
-// Update difficulty display
+// Update difficulty badge
 function updateDifficulty(difficulty) {
-    document.getElementById('difficulty').textContent = `Difficulty: ${difficulty}`;
+  const badge = document.getElementById("difficulty-badge");
+  badge.textContent = `Difficulty: ${difficulty}`;
+
+  // Update badge color based on difficulty
+  badge.className = "difficulty-badge";
+  if (difficulty >= 4) {
+    badge.classList.add("difficulty-high");
+  } else if (difficulty >= 3) {
+    badge.classList.add("difficulty-medium");
+  } else {
+    badge.classList.add("difficulty-low");
+  }
 }
 
 // Update button states
 function updateButtonStates(active) {
-    document.getElementById('start-btn').disabled = active;
-    document.getElementById('end-btn').disabled = !active;
-    document.getElementById('submit-btn').disabled = !active;
-    document.getElementById('skip-btn').disabled = !active;
-    document.getElementById('text-input').disabled = !active;
-    
-    // Disable section selection during session
-    document.querySelectorAll('.checkbox-group input[type="checkbox"]').forEach(cb => {
-        cb.disabled = active;
-    });
+  document.getElementById("submit-btn").disabled = !active;
+  document.getElementById("skip-btn").disabled = !active;
+  document.getElementById("end-btn").disabled = !active;
+  document.getElementById("start-btn").disabled = active;
 }
 
-// Clear inputs
-function clearInputs() {
-    document.getElementById('text-input').value = '';
-    document.querySelectorAll('.option-btn').forEach(btn => {
-        btn.classList.remove('selected');
-    });
-    session.selectedOption = null;
-    document.getElementById('submit-btn').disabled = true;
+// Clear input field
+function clearInput() {
+  const descriptiveInput = document.getElementById("descriptive-input");
+  if (descriptiveInput) {
+    descriptiveInput.value = "";
+    document.getElementById("char-count").textContent = "0";
+  }
+  document.getElementById("submit-btn").disabled = true;
 }
+
+console.log("✅ Adaptive Descriptive Question Generator initialized");
