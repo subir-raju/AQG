@@ -1,37 +1,21 @@
-# descriptive_evaluator.py
-"""
-Descriptive Answer Evaluation Module
-Evaluates open-ended/descriptive answers using semantic similarity and LLM-based assessment.
-"""
-
 import numpy as np
 from typing import Dict, Optional, Tuple
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 import re
 
-# Try to import sentence-transformers (optional, will use TF-IDF fallback if not available)
+# import sentence-transformers
 try:
     from sentence_transformers import SentenceTransformer
     SBERT_AVAILABLE = True
 except ImportError:
     SBERT_AVAILABLE = False
-    print("⚠️ sentence-transformers not available. Using TF-IDF fallback.")
+    print(" sentence-transformers not available. Using TF-IDF fallback.")
 
 
 class DescriptiveAnswerEvaluator:
-    """
-    Evaluates descriptive answers using semantic similarity and multi-criteria scoring.
-    """
-
     def __init__(self, use_sbert: bool = True, model_name: str = 'all-MiniLM-L6-v2'):
-        """
-        Initialize the evaluator.
 
-        Args:
-            use_sbert: Whether to use Sentence-BERT (requires sentence-transformers library)
-            model_name: Name of the sentence-transformers model to use
-        """
         self.use_sbert = use_sbert and SBERT_AVAILABLE
         self.model = None
 
@@ -40,49 +24,27 @@ class DescriptiveAnswerEvaluator:
                 self.model = SentenceTransformer(model_name)
                 print(f"✓ Loaded Sentence-BERT model: {model_name}")
             except Exception as e:
-                print(f"⚠️ Failed to load Sentence-BERT model: {e}")
+                print(f" Failed to load Sentence-BERT model: {e}")
                 print("   Falling back to TF-IDF similarity")
                 self.use_sbert = False
 
     def preprocess_answer(self, answer: str) -> str:
-        """
-        Preprocess answer text for evaluation.
-
-        Args:
-            answer: Raw answer text
-
-        Returns:
-            Preprocessed answer text
-        """
         if not answer:
             return ""
 
-        # Convert to lowercase
         answer = answer.lower()
 
-        # Remove extra whitespace
         answer = ' '.join(answer.split())
 
-        # Remove special characters but keep basic punctuation
         answer = re.sub(r'[^\w\s.,!?-]', '', answer)
 
         return answer.strip()
 
     def compute_sbert_similarity(self, user_answer: str, reference_answer: str) -> float:
-        """
-        Compute semantic similarity using Sentence-BERT embeddings.
 
-        Args:
-            user_answer: User's answer
-            reference_answer: Expected/reference answer
-
-        Returns:
-            Similarity score between 0.0 and 1.0
-        """
         if not self.model:
             return 0.0
 
-        # Generate embeddings
         embeddings = self.model.encode([user_answer, reference_answer])
         user_embedding = embeddings[0].reshape(1, -1)
         ref_embedding = embeddings[1].reshape(1, -1)
@@ -90,20 +52,9 @@ class DescriptiveAnswerEvaluator:
         # Compute cosine similarity
         similarity = cosine_similarity(user_embedding, ref_embedding)[0][0]
 
-        # Ensure score is between 0 and 1
         return max(0.0, min(1.0, similarity))
 
     def compute_tfidf_similarity(self, user_answer: str, reference_answer: str) -> float:
-        """
-        Compute similarity using TF-IDF vectors (fallback method).
-
-        Args:
-            user_answer: User's answer
-            reference_answer: Expected/reference answer
-
-        Returns:
-            Similarity score between 0.0 and 1.0
-        """
         # Create TF-IDF vectorizer
         vectorizer = TfidfVectorizer(
             max_features=100,
@@ -127,17 +78,6 @@ class DescriptiveAnswerEvaluator:
 
     def compute_keyword_overlap(self, user_answer: str, reference_answer: str,
                                 keywords: list = None) -> float:
-        """
-        Compute keyword overlap score.
-
-        Args:
-            user_answer: User's answer
-            reference_answer: Reference answer
-            keywords: Optional list of important keywords
-
-        Returns:
-            Keyword overlap score between 0.0 and 1.0
-        """
         # Extract words
         user_words = set(user_answer.lower().split())
         ref_words = set(reference_answer.lower().split())
@@ -162,24 +102,6 @@ class DescriptiveAnswerEvaluator:
 
     def evaluate_answer(self, user_answer: str, reference_answer: str,
                         keywords: list = None, use_llm: bool = False) -> Dict:
-        """
-        Evaluate a descriptive answer using multiple criteria.
-
-        Args:
-            user_answer: User's submitted answer
-            reference_answer: Expected/reference answer
-            keywords: Optional list of important keywords to check
-            use_llm: Whether to use LLM for additional evaluation (future enhancement)
-
-        Returns:
-            Dictionary containing:
-                - semantic_similarity: float (0.0-1.0)
-                - keyword_score: float (0.0-1.0)
-                - overall_score: int (1-5)
-                - correctness: bool
-                - feedback: str
-                - next_difficulty: int
-        """
         # Preprocess answers
         user_answer_clean = self.preprocess_answer(user_answer)
         reference_answer_clean = self.preprocess_answer(reference_answer)
@@ -208,7 +130,7 @@ class DescriptiveAnswerEvaluator:
             user_answer_clean, reference_answer_clean, keywords)
 
         # Combine scores (weighted average)
-        # Semantic similarity is more important (70%), keywords are supplementary (30%)
+        # Semantic similarity (70%), keywords are supplementary (30%)
         combined_score = (semantic_sim * 0.7) + (keyword_score * 0.3)
 
         # Convert to 1-5 scale with refined thresholds
@@ -233,16 +155,7 @@ class DescriptiveAnswerEvaluator:
         }
 
     def _similarity_to_score(self, similarity: float) -> int:
-        """
-        Convert similarity score (0.0-1.0) to 1-5 scale.
 
-        Thresholds based on research:
-        - 0.85-1.0: Excellent (5)
-        - 0.70-0.85: Good (4)
-        - 0.55-0.70: Fair (3)
-        - 0.40-0.55: Poor (2)
-        - 0.0-0.40: Incorrect (1)
-        """
         if similarity >= 0.85:
             return 5
         elif similarity >= 0.70:
@@ -256,18 +169,7 @@ class DescriptiveAnswerEvaluator:
 
     def _generate_feedback(self, score: int, semantic_sim: float,
                            keyword_score: float, reference_answer: str) -> str:
-        """
-        Generate human-readable feedback based on evaluation scores.
 
-        Args:
-            score: Overall score (1-5)
-            semantic_sim: Semantic similarity score
-            keyword_score: Keyword overlap score
-            reference_answer: The reference answer
-
-        Returns:
-            Feedback message
-        """
         if score == 5:
             return "Excellent! Your answer demonstrates deep understanding and covers all key points."
         elif score == 4:
@@ -283,16 +185,7 @@ class DescriptiveAnswerEvaluator:
             return f"Incorrect or incomplete. Please review the topic. Expected answer: '{reference_answer[:150]}...'"
 
     def determine_next_difficulty(self, current_difficulty: int, score: int) -> int:
-        """
-        Determine the next difficulty level based on performance.
 
-        Args:
-            current_difficulty: Current difficulty level (1-5)
-            score: Score received (1-5)
-
-        Returns:
-            Next difficulty level (1-5)
-        """
         # Adaptive difficulty adjustment rules
         if score == 5:
             # Excellent - increase difficulty
@@ -318,17 +211,7 @@ class DescriptiveAnswerEvaluator:
 # Utility function for quick evaluation
 def evaluate_descriptive_answer(user_answer: str, reference_answer: str,
                                 keywords: list = None) -> Dict:
-    """
-    Quick evaluation function for descriptive answers.
 
-    Args:
-        user_answer: User's answer
-        reference_answer: Expected answer
-        keywords: Optional important keywords
-
-    Returns:
-        Evaluation results dictionary
-    """
     evaluator = DescriptiveAnswerEvaluator()
     return evaluator.evaluate_answer(user_answer, reference_answer, keywords)
 

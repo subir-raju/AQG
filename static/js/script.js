@@ -514,8 +514,6 @@ function getSummaryMessage(successRate, finalDifficulty) {
   }
 }
 
-// UI UPDATE FUNCTIONS
-
 // Update progress bar
 function updateProgress(current, max) {
   const percentage = (current / max) * 100;

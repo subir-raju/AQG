@@ -1,18 +1,9 @@
-# descriptive_questions.py
-"""
-Descriptive Question Bank with Reference Answers
-Organized by difficulty levels (1-5) based on Bloom's Taxonomy
-"""
-
 import random
 from typing import List, Dict, Optional
 
 
-# Descriptive question bank organized by difficulty (1-5)
-# Each question has reference answer(s) and keywords for evaluation
-
 DESCRIPTIVE_QUESTIONS = {
-    1: [  # Level 1: Remember - Recall facts and basic concepts
+    1: [  # Level 1:  Recall facts and basic concepts
         {
             "question": "What is Python?",
             "reference_answer": "Python is a high-level, interpreted programming language known for its simplicity and readability.",
@@ -254,54 +245,30 @@ DESCRIPTIVE_QUESTIONS = {
 
 
 def get_descriptive_question(difficulty: int, history: List[Dict] = None) -> Dict:
-    """
-    Get a descriptive question for the specified difficulty level.
 
-    Args:
-        difficulty: Difficulty level (1-5)
-        history: Previous Q&A history to avoid repetition
-
-    Returns:
-        Dict containing question data
-    """
-    # Clamp difficulty to valid range
     difficulty = max(1, min(5, difficulty))
 
-    # Get questions for this difficulty
     questions = DESCRIPTIVE_QUESTIONS.get(difficulty, DESCRIPTIVE_QUESTIONS[1])
 
-    # Filter out recently asked questions
     if history:
         recent_questions = [item.get('question', '') for item in history[-5:]]
         available_questions = [
             q for q in questions if q['question'] not in recent_questions]
 
-        # If all questions were used, reset to all questions
         if not available_questions:
             available_questions = questions
     else:
         available_questions = questions
 
-    # Select a random question
     selected = random.choice(available_questions)
 
-    # Add difficulty level to the returned data
     selected['difficulty'] = difficulty
 
     return selected
 
 
 def get_reference_answer(question_text: str, difficulty: int = None) -> Optional[str]:
-    """
-    Get reference answer for a specific question.
 
-    Args:
-        question_text: The question text
-        difficulty: Optional difficulty level to narrow search
-
-    Returns:
-        Reference answer string or None if not found
-    """
     if difficulty:
         questions = DESCRIPTIVE_QUESTIONS.get(difficulty, [])
         for q in questions:

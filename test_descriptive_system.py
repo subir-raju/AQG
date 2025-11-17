@@ -1,10 +1,3 @@
-# test_descriptive_system.py
-"""
-Test script for the descriptive answer evaluation system.
-Run this to verify everything is working correctly.
-"""
-
-
 def test_evaluator():
     """Test the descriptive answer evaluator."""
     print("=" * 80)
@@ -52,11 +45,11 @@ def test_evaluator():
         assert result['overall_score'] <= 2, "Wrong answer should score 2 or less"
         print(f"   Score: {result['overall_score']}/5 ✓")
 
-        print("\n✅ EVALUATOR TESTS PASSED!\n")
+        print("\n EVALUATOR TESTS PASSED!\n")
         return True
 
     except Exception as e:
-        print(f"\n❌ EVALUATOR TEST FAILED: {e}\n")
+        print(f"\nEVALUATOR TEST FAILED: {e}\n")
         return False
 
 
@@ -82,11 +75,11 @@ def test_questions():
                               for q_list in DESCRIPTIVE_QUESTIONS.values())
         print(f"\n✓ Total questions in bank: {total_questions}")
 
-        print("\n✅ QUESTION BANK TESTS PASSED!\n")
+        print("\nQUESTION BANK TESTS PASSED!\n")
         return True
 
     except Exception as e:
-        print(f"\n❌ QUESTION BANK TEST FAILED: {e}\n")
+        print(f"\n QUESTION BANK TEST FAILED: {e}\n")
         return False
 
 
@@ -118,11 +111,11 @@ def test_difficulty_adaptation():
             # Allow some flexibility in exact values
             assert 1 <= next_diff <= 5, "Difficulty must be in range 1-5"
 
-        print("\n✅ DIFFICULTY ADAPTATION TESTS PASSED!\n")
+        print("\n DIFFICULTY ADAPTATION TESTS PASSED!\n")
         return True
 
     except Exception as e:
-        print(f"\n❌ DIFFICULTY ADAPTATION TEST FAILED: {e}\n")
+        print(f"\nDIFFICULTY ADAPTATION TEST FAILED: {e}\n")
         return False
 
 
@@ -133,11 +126,8 @@ def test_integration():
     print("=" * 80)
 
     try:
-        # Try to import the integrated app
         import sys
         import os
-
-        # Check if required files exist
         required_files = [
             'descriptive_evaluator.py',
             'descriptive_questions.py',
@@ -150,25 +140,24 @@ def test_integration():
                 missing_files.append(filename)
 
         if missing_files:
-            print(f"⚠️  Missing files: {', '.join(missing_files)}")
+            print(f" Missing files: {', '.join(missing_files)}")
             print("   Make sure all new files are in your project directory.")
             return False
 
         print("✓ All required files present")
 
-        # Try importing the app (don't run it)
         try:
             import app_descriptive
             print("✓ Flask app imports successfully")
         except ImportError as e:
-            print(f"⚠️  Import warning: {e}")
+            print(f"  Import warning: {e}")
             print("   This is OK if dependencies aren't installed yet.")
 
-        print("\n✅ INTEGRATION TESTS PASSED!\n")
+        print("\nINTEGRATION TESTS PASSED!\n")
         return True
 
     except Exception as e:
-        print(f"\n❌ INTEGRATION TEST FAILED: {e}\n")
+        print(f"\n INTEGRATION TEST FAILED: {e}\n")
         return False
 
 
@@ -190,16 +179,16 @@ def run_all_tests():
     print("=" * 80)
 
     for test_name, passed in results.items():
-        status = "✅ PASSED" if passed else "❌ FAILED"
+        status = " PASSED" if passed else " FAILED"
         print(f"{test_name:20s}: {status}")
 
     all_passed = all(results.values())
 
     print("\n" + "=" * 80)
     if all_passed:
-        print("🎉 ALL TESTS PASSED! Your system is ready to use.")
+        print(" ALL TESTS PASSED! Your system is ready to use.")
     else:
-        print("⚠️  Some tests failed. Check the output above for details.")
+        print("  Some tests failed. Check the output above for details.")
     print("=" * 80 + "\n")
 
     return all_passed
@@ -208,9 +197,8 @@ def run_all_tests():
 if __name__ == "__main__":
     import sys
 
-    # Check Python version
     if sys.version_info < (3, 7):
-        print("❌ Python 3.7 or higher required")
+        print(" Python 3.7 or higher required")
         sys.exit(1)
 
     success = run_all_tests()
